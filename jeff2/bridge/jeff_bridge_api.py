@@ -177,19 +177,6 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Jeff Bridge API", version="1.0.0", lifespan=lifespan)
 
-# ── Isim temizligi (30.09.2026) ────────────────────────────────────────────────
-# Windows ajaninin gercek adi PABLO (kendini oyle tanitiyor). "Alfred" eski
-# dongunun adi; uclar hala /alfred/*. Bu middleware /pablo/* yollarini
-# /alfred/*'a cevirir — boylece iki ad da calisir, hicbir istemci bozulmaz.
-# Uclar kalici olarak /pablo/*'ya tasinana kadar gecis koprusudur.
-@app.middleware('http')
-async def pablo_alias(request: Request, call_next):
-    path = request.scope.get('path', '')
-    if path == '/pablo' or path.startswith('/pablo/'):
-        request.scope['path'] = '/alfred' + path[len('/pablo'):]
-    return await call_next(request)
-
-
 @app.middleware('http')
 async def enforce_ip_allowlist(request: Request, call_next):
     from fastapi.responses import JSONResponse
@@ -551,7 +538,7 @@ async def create_aider_task(body: TaskRequest, x_bridge_key: Optional[str] = Hea
                 raise HTTPException(status_code=409, detail='Task ID belongs to task contract')
         async with db.execute('SELECT 1 FROM alfred_events WHERE task_id=? LIMIT 1', (task_id,)) as cur:
             if await cur.fetchone():
-                raise HTTPException(status_code=409, detail='Task ID belongs to Pablo queue')
+                raise HTTPException(status_code=409, detail='Task ID belongs to another queue')
         async with db.execute('SELECT prompt,files,workspace,test_argv,status FROM tasks WHERE task_id=?', (task_id,)) as cur:
             existing = await cur.fetchone()
         contract = (body.prompt, json.dumps(files), workspace, json.dumps(test_argv))
@@ -747,7 +734,7 @@ async def alfred_task_status(task_id: str, x_bridge_key: Optional[str] = Header(
 
 @app.get('/alfred/task/{task_id}/result')
 async def alfred_task_result(task_id: str, x_bridge_key: Optional[str] = Header(default=None)):
-    # Pablo'nun gercekten ne raporladigini okumak icin: /alfred/task/{id} yalnizca
+    # Iscinin gercekten ne raporladigini okumak icin: /alfred/task/{id} yalnizca
     # durum/digest doner, gercek sonuc (echo ciktisi, hata metni, ekran goruntusu) hic
     # okunamiyordu. Bu uc nokta Jeff'in gorevi teslim etmekle kalmayip SONUCU GORMESINI
     # ve dogrulamasini (5.3/2.7) saglar; kaydi 'dogrulanmis' yapmaz, yalnizca okutur.
@@ -836,10 +823,6 @@ async def alfred_heartbeat(body: AlfredHeartbeat, x_bridge_key: Optional[str] = 
                    version=excluded.version, last_seen=excluded.last_seen""",
             (body.agent, body.status, body.version, now),
         )
-        if body.agent == 'pablo' and body.approval_snapshot is not None:
-            await db.execute('INSERT INTO node_approval_snapshots VALUES(?,?,?) '
-                             'ON CONFLICT(node_id) DO UPDATE SET observed_at=excluded.observed_at,payload=excluded.payload',
-                             ('pablo', now, body.approval_snapshot.model_dump_json()))
         await db.commit()
     log.debug("HEARTBEAT  agent=%s  status=%s", body.agent, body.status)
     return {"status": "ok", "received_at": datetime.now(timezone.utc).isoformat()}
@@ -869,7 +852,7 @@ async def get_alfred_client(x_bridge_key: Optional[str] = Header(default=None)):
 
 
 # ── Danışman köprüsü (A2A) ─────────────────────────────────────────────────────
-# Uygulama ağa çıkmaz: soruyu Pablo getirir, cevabı Pablo yazar. A2A jetonu yalnız
+# Uygulama ağa çıkmaz: soruyu istemci getirir, cevabı istemci yazar. A2A jetonu yalnız
 # burada, sunucuda durur; hiçbir zaman loglanmaz ve yanıtta döndürülmez.
 DANISMAN_SABLON = """Sen Türkiye vergi mevzuatı konusunda gider değerlendirmesi yapan bir danışmansın.
 Kesin vergi hükmü vermiyorsun; mali müşavire sorulacak bir değerlendirme üretiyorsun.
@@ -1101,7 +1084,8 @@ async def health():
         db.row_factory = aiosqlite.Row
         async with db.execute("SELECT agent,last_seen FROM alfred_heartbeat WHERE id = 1") as cur:
             hb = await cur.fetchone()
-        if hb and hb['agent'] == 'pablo' and (time.time() - hb["last_seen"]) < ALFRED_TIMEOUT_SEC:
+        # Windows node kaldirildi (30.11.2026) — uzak isci her zaman cevrimdisi.
+        if False and hb:
             alfred_online = True
         async with db.execute("SELECT COUNT(*) as cnt FROM tasks WHERE status = 'queued'") as cur:
             row = await cur.fetchone()
