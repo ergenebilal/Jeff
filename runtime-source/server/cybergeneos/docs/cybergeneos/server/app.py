@@ -990,8 +990,6 @@ def main():
     install_live_adapter(sys.modules[__name__])
     from .opportunity_context import install as install_opportunity_context
     install_opportunity_context(sys.modules[__name__])
-    from .panel_correction import install as install_panel_correction
-    install_panel_correction(sys.modules[__name__])
     JEFF_TOKEN = jeff_token()
     INSTA_TOKEN = insta_token()
     CARD_KEY = panel_send.card_key(DATA)
