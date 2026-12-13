@@ -1285,7 +1285,7 @@ function localStep(l){
     if (l.follow_at && l.follow_at <= Date.now() / 1000) return {list: 'sira', rank: 3, text: 'Takip zamanı geldi', act: ['open', 'Aç']};
     return {list: 'bekle', text: l.follow_at ? 'Takip ' + fmtDay(l.follow_at) : 'Yanıt bekleniyor', act: ['reply', 'Yanıt geldi']};
   }
-  if (l.drafts && !(l.contacts || []).length) return {list: 'sira', rank: 4, text: 'Mesaj hazır, gönderin', act: ['open', 'Mesaja geç']};
+  if (l.drafts && l.drafts.basis === 'derin' && l.deep?.oneri?.ne && (l.deep?.tespitler || []).length && !(l.contacts || []).length) return {list: 'sira', rank: 4, text: 'Mesaj hazır, gönderin', act: ['open', 'Mesaja geç']};
   if (l.analysis?.karar === 'bulgu_var') return {list: 'sira', rank: 5, text: `${nf} bulgu var, mesajı Jeff yazsın`, act: ['drafts', 'Mesajı yazdır']};
   if (l.analysis?.karar === 'gerek_yok') return {list: 'arsiv', text: 'Keskin bulgu yok, yazılmıyor'};
   if (l.gate === 'elendi' && !l.gate_override) return {list: 'arsiv', text: 'Kapıda elendi'};
