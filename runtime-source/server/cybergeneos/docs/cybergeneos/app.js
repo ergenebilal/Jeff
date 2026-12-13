@@ -1598,9 +1598,12 @@ function leadCard(l, s){
   /* 4. işletmeye özel ilk temas mesajları: DM ve e-posta ayrı. Derin analiz yoksa mesaj üretilmez (13.12.2026, Bilal). */
   const ft = l.drafts && l.drafts.source !== 'qualification' ? l.drafts : null;
   const ftOk = ft && ft.basis === 'derin';  // derin analizden önce yazılmış eski taslak gösterilmez
+  const dReady = !!(d && (d.tespitler || []).length && d.oneri?.ne);  // mesajın dayanacağı tespit ve çözüm var mı
   let msgHtml = '';
   if (l.optout) msgHtml = '<p class="help">Ret listesinde; bir daha yazılmaz.</p>';
-  else if (open && !d) msgHtml = `${LP('deep', '<i class="ph ph-magnifying-glass" aria-hidden="true"></i>Önce derin analiz başlat')}<p class="help">Mesaj, DM ve e-posta yalnızca derin analizden sonra yazılır. Google kaydı, resmî site ve Instagram okunur; bu işletmeye özel tespit ve çözüm önerisi çıkmadan mesaj üretilmez.</p>`;
+  else if (open && !dReady) msgHtml = d
+    ? `${LP('deep', '<i class="ph ph-magnifying-glass" aria-hidden="true"></i>Yeniden analiz et')}<p class="help">Derin analizde mesaja dayanak olacak tespit ya da çözüm önerisi çıkmadı; bu hâliyle mesaj üretilmez. Yeniden analiz edin.</p>`
+    : `${LP('deep', '<i class="ph ph-magnifying-glass" aria-hidden="true"></i>Önce derin analiz başlat')}<p class="help">Mesaj, DM ve e-posta yalnızca derin analizden sonra yazılır. Google kaydı, resmî site ve Instagram okunur; bu işletmeye özel tespit ve çözüm önerisi çıkmadan mesaj üretilmez.</p>`;
   else if (open && !ftOk) msgHtml = `${LP('first-touch', 'Mesajları hazırla')}<p class="help">Instagram DM, WhatsApp ve e-posta ayrı ayrı, derin analizdeki tespit ve çözüm önerisine göre yazılır.${ft ? ' Eski taslak derin analizden önce yazıldığı için gösterilmiyor.' : ''} Hiçbiri kendiliğinden gitmez.</p>`;
   else if (open) {
     const dm = ft.instagram || '', wa = ft.whatsapp || ft.instagram || '';
@@ -1730,6 +1733,7 @@ async function leadAction(a, extra, id = openLeadId){
     }
     if (a === 'first-touch') {
       if (!L.deep) { toast('Mesaj, DM ve e-posta için önce derin analiz gerekir. "Önce derin analiz başlat" deyin.'); return; }
+      if (!(L.deep.tespitler || []).length || !L.deep.oneri?.ne) { toast('Derin analizde mesaja dayanak olacak tespit ya da çözüm önerisi yok. Önce yeniden analiz edin.'); return; }
       toast('Jeff mesajları derin analize göre yazıyor; birkaç saniye sürer.');
       try { await api(`lead/${id}/first-touch`, {}); toast('Mesajlar hazır. Okuyun, gerekirse düzeltin.'); }
       catch (e) { toast(e.detail || 'Mesajlar yazılamadı.'); return; }
