@@ -1595,14 +1595,16 @@ function leadCard(l, s){
       <details class="mini"><summary>Bilinmeyenler ve okunan kaynaklar</summary>${(d.bilinmeyenler || []).length ? `<ul>${d.bilinmeyenler.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<p class="help">Okunan: ${esc(read || 'kaynak yok')}. ${fmtDate(d.at)}.</p></details>
       <div class="row">${LB('deep', 'Yeniden analiz et')}</div>`;
   }
-  /* 4. işletmeye özel ilk temas mesajları: DM ve e-posta ayrı */
+  /* 4. işletmeye özel ilk temas mesajları: DM ve e-posta ayrı. Derin analiz yoksa mesaj üretilmez (13.12.2026, Bilal). */
   const ft = l.drafts && l.drafts.source !== 'qualification' ? l.drafts : null;
+  const ftOk = ft && ft.basis === 'derin';  // derin analizden önce yazılmış eski taslak gösterilmez
   let msgHtml = '';
   if (l.optout) msgHtml = '<p class="help">Ret listesinde; bir daha yazılmaz.</p>';
-  else if (open && !ft) msgHtml = `${LP('first-touch', 'Mesajları hazırla')}<p class="help">Instagram DM, WhatsApp ve e-posta ayrı ayrı yazılır. ${d ? 'Derin analizin tespitleri kullanılır.' : 'Derin analiz yoksa kapının gözlemiyle yazılır; önce analiz yaparsanız mesajlar daha özel olur.'} Hiçbiri kendiliğinden gitmez.</p>`;
+  else if (open && !d) msgHtml = `${LP('deep', '<i class="ph ph-magnifying-glass" aria-hidden="true"></i>Önce derin analiz başlat')}<p class="help">Mesaj, DM ve e-posta yalnızca derin analizden sonra yazılır. Google kaydı, resmî site ve Instagram okunur; bu işletmeye özel tespit ve çözüm önerisi çıkmadan mesaj üretilmez.</p>`;
+  else if (open && !ftOk) msgHtml = `${LP('first-touch', 'Mesajları hazırla')}<p class="help">Instagram DM, WhatsApp ve e-posta ayrı ayrı, derin analizdeki tespit ve çözüm önerisine göre yazılır.${ft ? ' Eski taslak derin analizden önce yazıldığı için gösterilmiyor.' : ''} Hiçbiri kendiliğinden gitmez.</p>`;
   else if (open) {
     const dm = ft.instagram || '', wa = ft.whatsapp || ft.instagram || '';
-    msgHtml = `<p class="help">${ft.basis === 'derin' ? 'Derin analizin tespitlerine göre yazıldı.' : 'Kapının gözlemine göre yazıldı.'} Gönderen sizsiniz; düzenleyebilirsiniz.</p>
+    msgHtml = `<p class="help">Derin analizin tespit ve önerisine göre yazıldı. Gönderen sizsiniz; düzenleyebilirsiniz.</p>
       <div class="lc-msg"><h4><i class="ph ph-instagram-logo" aria-hidden="true"></i>Instagram DM${done('instagram') ? ' <span class="tag strong">gönderildi</span>' : ''}</h4>
         <label class="sr-only" for="m-dm">DM metni</label><textarea class="draft" id="m-dm">${esc(dm)}</textarea>
         <div class="row lc-send">${l.instagram ? LP('dm-open', 'DM gönder') + LB('sent-dm', done('instagram') ? 'Gönderildi ✓' : 'Gönderdim', 'btn-text', done('instagram') ? 'disabled' : '') : '<span class="help">Instagram hesabı bulunamadı.</span>'}</div>
@@ -1616,7 +1618,7 @@ function leadCard(l, s){
         <label class="sr-only" for="c-text">E-posta metni</label><textarea class="draft" id="c-text">${esc(ft.email_govde || '')}</textarea>
         <div class="row lc-send">${LP('mail-send', `<i class="ph ph-paper-plane-tilt" aria-hidden="true"></i>${done('email') ? 'E-posta gönderildi' : 'E-posta gönder'}`, done('email') ? 'disabled' : '')}${LB('copy-mail', 'Kopyala')}</div>
         <p class="help">info@cybergene.co adresinden gider; altına "bir daha yazmayın" satırı eklenir.</p></div>
-      <div class="row">${LB('first-touch', d && ft.basis !== 'derin' ? 'Analize göre yeniden yaz' : 'Yeniden yaz')}</div>`;
+      <div class="row">${LB('first-touch', 'Yeniden yaz')}</div>`;
   }
   if (sent.length) msgHtml += `<ul class="contact-log">${sent.map(c => `<li>${CH_LABEL[c.channel] || c.channel}, ${fmtDate(c.at)}</li>`).join('')}</ul>`;
   /* 5. durum ve not */
@@ -1727,7 +1729,8 @@ async function leadAction(a, extra, id = openLeadId){
       return done();
     }
     if (a === 'first-touch') {
-      toast('Jeff mesajları yazıyor; birkaç saniye sürer.');
+      if (!L.deep) { toast('Mesaj, DM ve e-posta için önce derin analiz gerekir. "Önce derin analiz başlat" deyin.'); return; }
+      toast('Jeff mesajları derin analize göre yazıyor; birkaç saniye sürer.');
       try { await api(`lead/${id}/first-touch`, {}); toast('Mesajlar hazır. Okuyun, gerekirse düzeltin.'); }
       catch (e) { toast(e.detail || 'Mesajlar yazılamadı.'); return; }
       return done();

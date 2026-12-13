@@ -343,6 +343,8 @@ def act_lead(lid, action, body):
             return 409, {'error': 'reddedildi', 'detail': 'Bu işletme ret listesinde; mesaj yazılmaz.'}
         try:
             return 200, {'ok': True, 'drafts': deep.quick_messages(store, l)}
+        except deep.NoDeepAnalysis as e:
+            return 409, {'error': 'derin_analiz_gerekli', 'detail': str(e)}
         except (deep.Failed, RuntimeError) as e:
             return 503, {'error': 'mesaj_yazilamadi', 'detail': str(e) or 'Mesaj yazılamadı, tekrar deneyin.'}
     if action == 'qualify':
