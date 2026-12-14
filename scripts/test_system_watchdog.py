@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 import urllib.error
@@ -150,7 +151,8 @@ class ProbeTests(unittest.TestCase):
             marker.write_text(json.dumps({'version':1,'client_hash_verified':True,'archive':archive.name,
                 'archive_sha256':'a'*64,'archive_bytes':7,'server_mtime_seconds':int(mtime),'verified_at':mtime}))
             (Path(d)/'.verified-backup.json').write_text(json.dumps({'version':1,'ok':True,'archive':archive.name,
-                'archive_sha256':'a'*64,'archive_bytes':7,'archive_mtime_ns':archive.stat().st_mtime_ns}))
+                'archive_sha256':'a'*64,'archive_bytes':7,'archive_mtime_ns':archive.stat().st_mtime_ns,
+                'method':'archive_core_crc_and_consistent_database_snapshots'}))
             self.assertTrue(wd.marker_fresh(marker, now=lambda: mtime + 2 * 86400)()[0])
             ok, detail = wd.marker_fresh(marker, now=lambda: mtime + 12 * 86400)()
             self.assertFalse(ok)
@@ -186,8 +188,14 @@ class ProbeTests(unittest.TestCase):
             ok, detail = wd.chat_answers(memo=str(Path(d) / 'p.json'), now=lambda: 1.0, opener=boom)()
             self.assertFalse(ok); self.assertIn('503', detail)
 
-    def test_default_checks_include_the_real_chat_answer(self):
-        self.assertIn('chat:answers', [c.key for c in wd.default_checks()])
+    def test_default_checks_include_the_real_chat_answer_only_on_opt_in(self):
+        with mock.patch.dict(os.environ, {'JEFF_ENABLE_CHAT_PROBE': '', 'JEFF_ENABLE_PROXY_PROBE': ''},
+                             clear=False):
+            keys = [c.key for c in wd.default_checks()]
+        self.assertNotIn('chat:answers', keys)
+        self.assertNotIn('http:proxy', keys)
+        with mock.patch.dict(os.environ, {'JEFF_ENABLE_CHAT_PROBE': '1'}, clear=False):
+            self.assertIn('chat:answers', [c.key for c in wd.default_checks()])
 
     def test_disk(self):
         full = lambda p: SimpleNamespace(used=95, total=100)  # noqa: E731
@@ -241,7 +249,6 @@ class IoTests(unittest.TestCase):
             self.assertFalse(state.exists())      # otherwise a rehearsal would mark the problem as announced
 
     def test_missing_credentials_is_an_error(self):
-        import os
         old = {k: os.environ.pop(k, None) for k in ('ALERT_BOT_TOKEN', 'ALERT_CHAT_ID')}
         try:
             with tempfile.TemporaryDirectory() as d:

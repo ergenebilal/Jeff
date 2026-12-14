@@ -10,12 +10,14 @@ Telegram credentials come from the environment (ALERT_BOT_TOKEN, ALERT_CHAT_ID) 
 the file named by --env-file (KEY=VALUE lines). Nothing secret is written to logs.
 """
 import argparse
+import importlib
 import json
 import math
 import re
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -27,6 +29,32 @@ from pathlib import Path
 REMIND_EVERY_SECONDS = 6 * 3600
 BACKUP_MAX_AGE_HOURS = 30
 DISK_MAX_PERCENT = 90
+LEGACY_NODE_ENV = 'WATCHDOG_LEGACY_NODE_CHECKS'
+CHAT_PROBE_ENV = 'JEFF_ENABLE_CHAT_PROBE'     # synthetic chat answer: model quota, opt-in only
+PROXY_PROBE_ENV = 'JEFF_ENABLE_PROXY_PROBE'   # local bridge reachability, opt-in only
+
+# Static labels for every check the watchdog can emit. Reports read this map
+# instead of building monitors just to learn their human names.
+CHECK_LABELS = {
+    'unit:hermes-gateway': 'Jeff (Telegram)',
+    'unit:jeff-bridge': 'Gorev panosu',
+    'unit:cybergene-chat': 'Site sohbet servisi',
+    'unit:nginx': 'Web sunucusu',
+    'unit:hermes-hq': 'Komuta merkezi',
+    'http:site': 'cybergene.co sitesi',
+    'http:chat': 'Sohbet sagligi',
+    'chat:answers': 'Sohbetin gercek cevabi',
+    'http:proxy': 'Yapay zeka koprusu',
+    'http:bridge': 'Gorev panosu (ag)',
+    'http:pablo': "Pablo (Bilal'in bilgisayari)",
+    'source:pablo': 'Pablo kaynak uyumu',
+    'recovery:pablo': 'Pablo ozel kurtarma kopyasi',
+    'model': "Jeff'in dusunme yolu",
+    'telegram': 'Telegram baglantisi',
+    'backup': 'Gece yedegi',
+    'offsite': 'Yedegin bilgisayara kopyasi',
+    'disk': 'Disk alani',
+}
 
 
 @dataclass
@@ -119,8 +147,35 @@ def backup_fresh(directory, max_age_hours=BACKUP_MAX_AGE_HOURS, now=time.time, h
     return probe
 
 
+VERIFICATION_METHODS = ('archive_core_crc_and_consistent_database_snapshots',
+                        'restored_database_integrity_and_archive_core')
+
+
+def _owner_only_file(path):
+    """A retained server receipt must be a regular, non-symlink, owner-only file in the same folder."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        info = path.stat()
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    return os.name != 'posix' or not stat.S_IMODE(info.st_mode) & 0o077
+
+
+def _server_verified(receipt, name, digest, size, mtime_ns):
+    """The exact fields, method, mtime and literal ok the server writes; nothing is assumed."""
+    return (receipt.get('version') == 1 and receipt.get('ok') is True
+            and receipt.get('archive') == name and receipt.get('archive_sha256') == digest
+            and receipt.get('archive_bytes') == size and receipt.get('archive_mtime_ns') == mtime_ns
+            and receipt.get('method') in VERIFICATION_METHODS)
+
+
 def marker_fresh(path, max_age_days=9, now=time.time):
-    """Last actual off-server hash check, bound to a retained archive; no rehash claim."""
+    """Last actual off-server hash check, bound to a retained archive; no rehash claim.
+    It stands on its own for up to `max_age_days` independently of the latest daily backup, but
+    it must always match a server receipt for that same retained archive."""
     def probe():
         marker = Path(path)
         if not marker.is_file():
@@ -134,10 +189,17 @@ def marker_fresh(path, max_age_days=9, now=time.time):
             if not archive.is_file() or archive.is_symlink():raise ValueError()
             if type(data.get('archive_bytes')) is not int or archive.stat().st_size!=data['archive_bytes']:raise ValueError()
             if int(archive.stat().st_mtime)!=data.get('server_mtime_seconds'):raise ValueError()
+            size,mtime_ns=data['archive_bytes'],archive.stat().st_mtime_ns
             source=json.loads((marker.parent/'.verified-backup.json').read_text())
-            if source.get('version')!=1 or source.get('ok') is not True:raise ValueError()
-            if source.get('archive')!=name or source.get('archive_sha256')!=digest or source.get('archive_bytes')!=data['archive_bytes']:raise ValueError()
-            if source.get('archive_mtime_ns')!=archive.stat().st_mtime_ns:raise ValueError()
+            if source.get('archive')==name:
+                # The current receipt names this archive: it alone decides, so a disagreement
+                # (including a digest mismatch) is a failed verification, never a fallback.
+                if not _server_verified(source,name,digest,size,mtime_ns):raise ValueError()
+            else:
+                # Only a receipt that names a different archive may defer to the retained one.
+                receipt=marker.parent/('.'+name+'.verified.json')
+                if not _owner_only_file(receipt):raise ValueError()
+                if not _server_verified(json.loads(receipt.read_text()),name,digest,size,mtime_ns):raise ValueError()
             timestamp=data.get('verified_at')
             if type(timestamp) not in (int,float):raise ValueError()
             age_days=(now()-timestamp)/86400
@@ -180,51 +242,102 @@ def _model_probe(path):
     return watchdog_probe(path)
 
 
-def default_checks(backup_dir='/home/hermes/backups', model_report='/home/hermes/logs/model_health.json'):
+def _legacy_node_enabled(value=None):
+    """Retired node checks only run when the operator opts in explicitly."""
+    if value is None:
+        value = os.environ.get(LEGACY_NODE_ENV, '')
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _opt_in(name, value=None):
+    """Optional active probes need an explicit flag, so a routine run never makes model requests."""
+    if value is None:
+        value = os.environ.get(name, '')
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _optional_callable(module_name, attr):
+    """Import an optional retired module without letting its absence break the watchdog."""
+    for candidate in (f'scripts.{module_name}', module_name):
+        try:
+            module = importlib.import_module(candidate)
+        except ImportError:
+            continue
+        except Exception:  # a broken module must not take the other checks down
+            return None
+        handler = getattr(module, attr, None)
+        if callable(handler):
+            return handler
+    return None
+
+
+def _legacy_node_checks():
+    """Pablo's machine checks. Pablo is retired, so these exist only on explicit opt-in
+    and only for the modules that are actually installed."""
+    checks = []
     try:
-        from scripts.pablo_drift_monitor import read_report
-    except ImportError:
-        # Script entry point on the server still resolves the repository package.
-        sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-        from scripts.pablo_drift_monitor import read_report
+        checks.append(Check('http:pablo', CHECK_LABELS['http:pablo'],
+                            'Bilgisayardaki isler (WhatsApp, tarayici) yapilamaz',
+                            http_reachable('http://100.89.26.86:7788/ping', any_answer), 3600))
+    except Exception:
+        pass
+    drift = _optional_callable('pablo_drift_monitor', 'read_report')
+    if drift is not None:
+        checks.append(Check('source:pablo', CHECK_LABELS['source:pablo'],
+                            'Calisan bilgisayar kaynagi onayli sunucu kaynagindan sapmis veya kontrol eski',
+                            lambda: drift('/home/hermes/jeff-artifacts/pablo-drift.json'), 0))
+    recovery = _optional_callable('pablo_recovery_monitor', 'read_report')
+    if recovery is not None:
+        checks.append(Check('recovery:pablo', CHECK_LABELS['recovery:pablo'],
+                            'Bilgisayarin guncel ayar ve is kaydi dogrulanmis kurtarma kopyasinda yok',
+                            lambda: recovery('/home/hermes/jeff-artifacts/pablo-recovery-status.json'), 0))
+    return checks
+
+
+def default_checks(backup_dir='/home/hermes/backups', model_report='/home/hermes/logs/model_health.json',
+                   legacy_node=None, chat_probe=None, proxy_probe=None):
     def unit(u, label, impact, grace=0):
         return Check(f'unit:{u}', label, impact, unit_active(u), grace)
-    from scripts.pablo_recovery_monitor import read_report as recovery_report
-    return [
-        unit('hermes-gateway', 'Jeff (Telegram)', 'Jeff Telegram mesajlarina cevap vermez'),
-        unit('jeff-bridge', 'Gorev panosu', 'Jeff ile Pablo arasinda is devri durur'),
-        unit('cybergene-chat', 'Site sohbet servisi', 'Sitedeki canli destek cevap vermez'),
-        unit('nginx', 'Web sunucusu', 'Site acilmaz'),
-        unit('hermes-hq', 'Komuta merkezi', 'Komuta paneli acilmaz', 300),
+    checks = [
+        unit('hermes-gateway', CHECK_LABELS['unit:hermes-gateway'], 'Jeff Telegram mesajlarina cevap vermez'),
+        unit('jeff-bridge', CHECK_LABELS['unit:jeff-bridge'], 'Jeff ile Pablo arasinda is devri durur'),
+        unit('cybergene-chat', CHECK_LABELS['unit:cybergene-chat'], 'Sitedeki canli destek cevap vermez'),
+        unit('nginx', CHECK_LABELS['unit:nginx'], 'Site acilmaz'),
+        unit('hermes-hq', CHECK_LABELS['unit:hermes-hq'], 'Komuta paneli acilmaz', 300),
         # 01.10.2026 KALDIRILDI: jeff-mobile olu servis (fastapi/starlette uyumsuzlugu nedeniyle
         # surekli cokuyordu, Android uygulamasi gerektiriyordu, kimse baglanmiyordu).
         # Bilal: "mobilden sadece Telegram kullaniyoruz" -> alarm gereksiz. Servis disable edildi.
-        Check('http:site', 'cybergene.co sitesi', 'Musteriler siteyi goremez',
+        Check('http:site', CHECK_LABELS['http:site'], 'Musteriler siteyi goremez',
               http_reachable('https://cybergene.co/'), 120),
-        Check('http:chat', 'Sohbet sagligi', 'Sitedeki sohbet cevap vermez',
+        Check('http:chat', CHECK_LABELS['http:chat'], 'Sitedeki sohbet cevap vermez',
               http_reachable('http://127.0.0.1:8774/health'), 120),
-        Check('chat:answers', 'Sohbetin gercek cevabi', 'Sitedeki sohbet acik gorunuyor ama cevap uretemiyor (yapay zeka yolu bozuk)',
-              chat_answers(), 1800),
-        Check('http:proxy', 'Yapay zeka koprusu', 'Proxy model rotasi kullanilamaz; diger rotalar ayri kontrol edilir',
-              http_reachable('http://127.0.0.1:8999/v1/models'), 120),
-        Check('http:bridge', 'Gorev panosu (ag)', 'Pablo ile baglanti kopar',
+        Check('http:bridge', CHECK_LABELS['http:bridge'], 'Pablo ile baglanti kopar',
               http_reachable('http://100.80.122.74:7700/health', any_answer), 300),
-        # The PC may be asleep at night; only worth a message if it stays gone.
-        Check('http:pablo', "Pablo (Bilal'in bilgisayari)", 'Bilgisayardaki isler (WhatsApp, tarayici) yapilamaz',
-              http_reachable('http://100.89.26.86:7788/ping', any_answer), 3600),
-        Check('source:pablo', 'Pablo kaynak uyumu', 'Calisan bilgisayar kaynagi onayli sunucu kaynagindan sapmis veya kontrol eski',
-              lambda:read_report('/home/hermes/jeff-artifacts/pablo-drift.json'), 0),
-        Check('recovery:pablo', 'Pablo ozel kurtarma kopyasi', 'Bilgisayarin guncel ayar ve is kaydi dogrulanmis kurtarma kopyasinda yok',
-              lambda:recovery_report('/home/hermes/jeff-artifacts/pablo-recovery-status.json'), 0),
-        Check('model', "Jeff'in dusunme yolu", 'Jeff cevap uretemez ya da yedek yolla calisiyor', _model_probe(model_report), 600),
-        Check('telegram', 'Telegram baglantisi', 'Jeff iki yerde birden dinliyor olabilir, mesajlar kacabilir',
+        Check('model', CHECK_LABELS['model'], 'Jeff cevap uretemez ya da yedek yolla calisiyor', _model_probe(model_report), 600),
+        Check('telegram', CHECK_LABELS['telegram'], 'Jeff iki yerde birden dinliyor olabilir, mesajlar kacabilir',
               telegram_not_fighting(), 0),
-        Check('backup', 'Gece yedegi', 'Bir sey bozulursa geri donecek guncel yedek yok',
+        Check('backup', CHECK_LABELS['backup'], 'Bir sey bozulursa geri donecek guncel yedek yok',
               backup_fresh(backup_dir), 0),
-        Check('offsite', 'Yedegin bilgisayara kopyasi', 'Sunucu bozulursa yedekler de onunla birlikte gider',
+        Check('offsite', CHECK_LABELS['offsite'], 'Sunucu bozulursa yedekler de onunla birlikte gider',
               marker_fresh(f'{backup_dir}/.offsite-copy-ok'), 0),
-        Check('disk', 'Disk alani', 'Disk dolarsa her sey durur', disk_ok(), 0),
+        Check('disk', CHECK_LABELS['disk'], 'Disk dolarsa her sey durur', disk_ok(), 0),
     ]
+    # A routine watchdog run stays passive: nothing here calls a model or an unconfigured bridge
+    # unless the operator turned that probe on explicitly.
+    if _opt_in(CHAT_PROBE_ENV, chat_probe):
+        checks.append(Check('chat:answers', CHECK_LABELS['chat:answers'],
+                            'Sitedeki sohbet acik gorunuyor ama cevap uretemiyor (yapay zeka yolu bozuk)',
+                            chat_answers(), 1800))
+    if _opt_in(PROXY_PROBE_ENV, proxy_probe):
+        checks.append(Check('http:proxy', CHECK_LABELS['http:proxy'],
+                            'Proxy model rotasi kullanilamaz; diger rotalar ayri kontrol edilir',
+                            http_reachable('http://127.0.0.1:8999/v1/models'), 120))
+    if _legacy_node_enabled(legacy_node):
+        try:
+            checks.extend(_legacy_node_checks())
+        except Exception:
+            pass  # legacy checks are optional; their failure must not hide core health
+    return checks
 
 
 # ---------------------------------------------------------------- state machine

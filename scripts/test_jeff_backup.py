@@ -262,12 +262,12 @@ class BackupTests(unittest.TestCase):
         with tarfile.open(fileobj=buf) as tar:
             self.assertEqual(tar.extractfile('etc/root-only.conf').read(), b'secret')
 
-    def test_retention_keeps_only_the_newest(self):
+    def test_retention_preserves_all_preexisting_archives(self):
+        # Retention is report-only: every run adds one archive and nothing is ever unlinked.
         base = time.time()
         for i in range(4):
-            self.fx.run(keep=2) if False else jb.run(self.fx.home, self.fx.dest, keep=2, log=lambda m: None,
-                                                    opt_trees=(), now=lambda i=i: base + i * 100)
-        self.assertEqual(len(list(self.fx.dest.glob('jeff-backup-*.tar.gz'))), 2)
+            self.assertEqual(self.fx.run(keep=2, now=lambda i=i: base + i * 100)[0], 0)
+        self.assertEqual(len(list(self.fx.dest.glob('jeff-backup-*.tar.gz'))), 4)
 
     @unittest.skipIf(os.name == 'nt', 'POSIX permissions')
     def test_archive_and_folder_are_private(self):

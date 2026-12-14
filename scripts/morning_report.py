@@ -129,18 +129,41 @@ def collect_health(state_path, now_ts):
     try:
         state = json.loads(Path(state_path).read_text(encoding='utf-8'))
         age = now_ts - Path(state_path).stat().st_mtime
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError):
         return None
-    labels = {c.key: c.label for c in wd.default_checks()}
-    bad = [(labels.get(k, k), v.get('detail', '')) for k, v in state.items() if not v.get('ok', True)]
+    if not isinstance(state, dict):
+        return None
+    labels = getattr(wd, 'CHECK_LABELS', {})
+    bad = []
+    for key, value in state.items():
+        label = labels.get(key, key)
+        try:
+            if not isinstance(value, dict):
+                bad.append((label, 'durum kaydi gecersiz'))
+            elif not value.get('ok', True):
+                bad.append((label, str(value.get('detail', ''))))
+        except Exception:
+            bad.append((label, 'durum okunamadi'))
     return {'total': len(state), 'bad': bad, 'stale': age > WATCHDOG_STALE_SECONDS,
             'age_min': int(age // 60)}
 
 
 def collect_backup(backup_dir, now_ts):
-    files = sorted(Path(backup_dir).glob('jeff-backup-*.tar.gz'), key=lambda p: p.stat().st_mtime) \
-        if Path(backup_dir).is_dir() else []
-    return None if not files else int((now_ts - files[-1].stat().st_mtime) // 3600)
+    try:
+        directory = Path(backup_dir)
+        files = sorted(directory.glob('jeff-backup-*.tar.gz'), key=lambda p: p.stat().st_mtime) \
+            if directory.is_dir() else []
+        return None if not files else int((now_ts - files[-1].stat().st_mtime) // 3600)
+    except OSError:
+        return None
+
+
+def _safe(call, *args, **kwargs):
+    """A single unreadable source must not abort the whole report."""
+    try:
+        return call(*args, **kwargs)
+    except Exception:
+        return None
 
 
 def suggest(site, approvals, health):
@@ -301,9 +324,10 @@ def main(argv=None, now=None):
             return 0
 
     ts = utc_now.timestamp()
-    report = build_report(collect_site(args.chat_db, utc_now, WINDOW_HOURS[args.kind](local_now)),
-                          collect_approvals(args.bridge_db, utc_now, panel_db=args.panel_db),
-                          collect_health(args.watchdog_state, ts), collect_backup(args.backup_dir, ts),
+    report = build_report(_safe(collect_site, args.chat_db, utc_now, WINDOW_HOURS[args.kind](local_now)),
+                          _safe(collect_approvals, args.bridge_db, utc_now, panel_db=args.panel_db),
+                          _safe(collect_health, args.watchdog_state, ts),
+                          _safe(collect_backup, args.backup_dir, ts),
                           local_now, args.kind)
     if args.dry_run:
         enc = sys.stdout.encoding or 'utf-8'

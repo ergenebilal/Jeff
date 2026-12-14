@@ -94,7 +94,7 @@ class RunAndSummaryTests(unittest.TestCase):
     def test_main_route_up_but_no_spare_is_called_out(self):
         report = mh.run({}, opener=by_url({'127.0.0.1': ok_opener}))
         state, sentence = mh.summarize(report)
-        self.assertEqual(state, 'all_ok')
+        self.assertEqual(state, 'no_fallback')
         self.assertIn('YEDEK YOL YOK', sentence)
 
     def test_main_route_down_means_spare_tire(self):
@@ -176,10 +176,10 @@ class WatchdogAdapterTests(unittest.TestCase):
             self.assertEqual(mh.main_route_from_config(cfg), 'proxy')
             self.assertEqual(mh.main_route_from_config(Path(d) / 'missing.yaml'), 'unknown')
         env = {'GOOGLE_API_KEY': KEY, 'OPENROUTER_API_KEY': KEY, 'OPENCODE_GO_API_KEY': KEY}
-        # main = opencode-go: the bridge being down is only a bad SPARE, not an emergency
+        # main = opencode-go: a healthy primary without a ready fallback is not all_ok
         opener = by_url({'127.0.0.1': status_opener(500), 'opencode.ai': ok_opener})
         state, sentence = mh.summarize(mh.run(env, opener=opener, main='opencode-go'))
-        self.assertEqual(state, 'all_ok')
+        self.assertEqual(state, 'degraded')
         self.assertIn('opencode-go', sentence)
         # main = proxy, proxy down, opencode-go up -> spare tire, as before
         state, _ = mh.summarize(mh.run(env, opener=opener, main='proxy'))

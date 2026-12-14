@@ -7,7 +7,7 @@ What it does, in order:
  2. Packs configs, memory, sessions, skills, cron jobs, Jeff's own code and the site/chat/bridge data.
     Big things that can be re-installed (node, git checkouts, caches, logs, the old backups) are skipped.
  3. Re-opens the finished archive and checks that the files we cannot live without are inside.
- 4. Keeps the newest N archives.
+ 4. Reports the archive count; retention never deletes any archive, pre-existing or new.
 Exit code is non-zero (and the archive is discarded) if any required item is missing or unreadable.
 """
 import argparse
@@ -32,6 +32,15 @@ REQUIRED = [
     'home/hermes/.hermes/gateway.env',
     'db/home__hermes__.hermes__state.db',
 ]
+# Retired scripts: archived with jeff_repo when historical copies exist, never required.
+OPTIONAL_RETIRED_SOURCES = (
+    'jeff_repo/scripts/pablo_outcome_evidence.py',
+    'jeff_repo/scripts/pablo_decision_view.py',
+    'jeff_repo/scripts/pablo_decision_reader.py',
+    'jeff_repo/scripts/pablo_drift_monitor.py',
+    'jeff_repo/scripts/pablo_recovery_monitor.py',
+    'jeff_repo/scripts/pablo_recovery_retention.py',
+)
 CORE_SOURCE_PATHS = (
     '.hermes/skills/system/jeff-beyin/SKILL.md',
     'jeff_repo/scripts/jeff_memory_context.py', 'jeff_repo/scripts/jeff_status.py',
@@ -53,10 +62,8 @@ CORE_SOURCE_PATHS = (
     'jeff_repo/integrations/jeff-reasoning/eval_cases.json',
     'jeff_repo/integrations/jeff-reasoning/evaluation_v2.py',
     'jeff_repo/integrations/jeff-reasoning/eval_cases_v2.json',
-    'jeff_repo/scripts/pablo_outcome_evidence.py',
     'jeff_repo/pablo/pablo_outcome_observer.py',
     'jeff_repo/pablo/pablo_task_criterion.py',
-    'jeff_repo/scripts/pablo_decision_view.py', 'jeff_repo/scripts/pablo_decision_reader.py',
     'jeff_repo/scripts/switch-model.sh', 'jeff_repo/scripts/model_switch.sh',
     'jeff_repo/scripts/healthcheck_llm.sh',
     'jeff_repo/integrations/evey/autonomy/__init__.py',
@@ -64,8 +71,6 @@ CORE_SOURCE_PATHS = (
     '.hermes/plugins/evey/autonomy/__init__.py',
     '.hermes/plugins/evey/autonomy/plugin.yaml',
     'jeff_repo/scripts/jarvis_snapshot.py', 'jeff_repo/scripts/jarvis_load_observer.py',
-    'jeff_repo/scripts/pablo_drift_monitor.py', 'jeff_repo/scripts/pablo_recovery_monitor.py',
-    'jeff_repo/scripts/pablo_recovery_retention.py',
     'jeff_repo/scripts/attention_policy.py', 'jeff_repo/integrations/evey/reflect/__init__.py',
     '.hermes/plugins/evey/reflect/__init__.py',
     'jeff_repo/scripts/model_health.py', 'jeff_repo/scripts/system_watchdog.py',
@@ -101,12 +106,26 @@ CORE_SOURCE_PATHS = (
 )
 # P157: preserve the exact active customized core alongside the previous runtime.
 CORE_SOURCE_PATHS += ('jeff-candidates/P157-v0.22.2/runtime/agent/autonomy.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/capability.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/consolidation.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/context_compressor.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/conversation_loop.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/critical_state_filter.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/episodic_memory.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/error_classifier.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/goal_stack.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/proactive.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/sandbox.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/swarm.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/tool_forge.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/transports/codex.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/turn_context.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/turn_finalizer.py', 'jeff-candidates/P157-v0.22.2/runtime/agent/working_memory.py', 'jeff-candidates/P157-v0.22.2/runtime/hermes_cli/config_defaults.py', 'jeff-candidates/P157-v0.22.2/runtime/install-stamp.json', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/__init__.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/ade.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/autonomy.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/calibration.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/cost.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/demo.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/experiments.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/feedback.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/goals.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/hook.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/learning.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/loop.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/memory.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/observability.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/planner.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/recovery.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/replan.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/routing.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/runtime_bridge.py', 'jeff-candidates/P157-v0.22.2/runtime/jeff_cognitive/state.py', 'jeff-candidates/P157-v0.22.2/runtime/pyproject.toml', 'jeff-candidates/P157-v0.22.2/runtime/run_agent.py', 'jeff-candidates/P157-v0.22.2/runtime/tools/delegate_tool.py', 'jeff-candidates/P157-v0.22.2/runtime/tools/delegate_tool_config.py')
+# P161: the current active runtime is required alongside the previous one.
+CORE_SOURCE_PATHS += ('jeff-candidates/P161-v1.0.3/runtime/run_agent.py',
+                      'jeff-candidates/P161-v1.0.3/runtime/agent/background_review.py',
+                      'jeff-candidates/P161-v1.0.3/runtime/persistence/sqlite/_schema_ddl.py')
+# Commerce and guarded backup: the active host runs these, so they are contiguous to the core.
+CORE_SOURCE_PATHS += ('jeff_repo/scripts/run_backup_guarded.py',
+                      '.hermes/plugins/jeff-reasoning/jeff_policy.py',
+                      '.hermes/scripts/jeff_inventory.py',
+                      'jeff_repo/commerce/nightly.py',
+                      'jeff_repo/commerce/freelancer_feed.py',
+                      'jeff_repo/commerce/quote/teklif-taslagi.js',
+                      'jeff_repo/commerce/quote/maliyet.js')
 
 CORE_DATABASE_PATHS = ('jeff_repo/jeff2/bridge/bridge.db', '.local/share/beyin-v3/memory.sqlite3')
 REQUIRED_DATA_PATHS = ('raporlar/JEFF_TO_JARVIS.md',
                        'cybergeneos-data/voice-brain-route.json',
                        'cybergeneos-data/voice-brain-capacity.json',
-                       'cybergeneos-data/voice-owner-context.json')
+                       'cybergeneos-data/voice-owner-context.json',
+                       '.hermes/memories/MEMORY.md', '.hermes/memories/USER.md',
+                       'jeff_repo/SOUL.md')
 # Directory names that are skipped anywhere inside a backed-up tree.
 SKIP_DIRS = {'node_modules', '__pycache__', '.git', 'venv', '.venv', '.cache', 'cache', 'logs', 'backups',
              '.playwright-mcp', 'lsp', 'node', 'hermes-agent', 'tests', 'site', 'checkpoints', 'dist-packages'}
@@ -119,9 +138,9 @@ OPT_TREES = (Path('/opt/hermes'), Path('/usr/lib/python3/dist-packages'))
 
 def trees(home, opt_trees=OPT_TREES):
     h = Path(home)
-    roots = [h / '.hermes', h / 'jeff_cognitive', h / 'jeff-v0.21.5' / 'src', h / 'jeff-candidates/P157-v0.22.2/runtime', h / 'cybergene-chat', h / 'pipeline',
+    roots = [h / '.hermes', h / 'jeff_cognitive', h / 'jeff-v0.21.5' / 'src', h / 'jeff-candidates/P157-v0.22.2/runtime', h / 'jeff-candidates/P161-v1.0.3/runtime', h / 'cybergene-chat', h / 'pipeline',
             h / 'jeff-beyin', h / 'cybergeneos-data', h / 'cybergeneos', h / 'jeff-artifacts',
-            h / '.alert.env', h / '.config', h / 'jeff_repo',
+            h / '.alert.env', h / '.config', h / 'jeff_repo', h / 'jeff-commerce',
             h / 'jeff-v0.21.5' / 'live_ext', h / 'jeff-v0.21.5' / 'site',
             h / '.local/share/beyin-v3',
             *sorted((h / '.local/lib').glob('python*/site-packages')),
@@ -200,7 +219,7 @@ def snapshot_databases(paths, workdir, log):
     damaged search index) is still KEPT, because a slightly damaged backup beats none, and reported as a warning."""
     out = Path(workdir) / 'db'
     out.mkdir(parents=True, exist_ok=True)
-    copied, errors, warnings = {}, [], []
+    copied, errors, warnings, failures = {}, [], [], []
     for src in paths:
         dst = out / flat_name(src)
         try:
@@ -217,8 +236,10 @@ def snapshot_databases(paths, workdir, log):
             copied[str(src)] = dst
         except (sqlite3.Error, OSError) as exc:
             errors.append(f'{src}: {type(exc).__name__}')
+            failures.append(str(src))
             dst.unlink(missing_ok=True)
     (out / 'MANIFEST.json').write_text(json.dumps({flat_name(src): str(src) for src in copied}, indent=1), encoding='utf-8')
+    (out / 'FAILURES.json').write_text(json.dumps(sorted(failures), indent=1), encoding='utf-8')
     log(f'databases: {len(copied)} copied, {len(errors)} failed, {len(warnings)} with integrity warnings')
     for line in errors:
         log('FAILED: ' + line)
@@ -257,11 +278,17 @@ def add_tree(tar, root, db_sources, log):
     return added
 
 
+RUNTIME_INVENTORY_CODE = ("import sys,sqlite3,importlib.metadata as m,json;"
+                          "print(json.dumps({'python':sys.version,'sqlite':sqlite3.sqlite_version,"
+                          "'packages':sorted((d.metadata['Name'],d.version) for d in m.distributions())}))")
+
+
 def package_inventory(home, runner=subprocess.run):
     """What is installed where, so a rebuild on a fresh machine does not miss a package (the 'mcp' SDK once did)."""
     h = Path(home)
     sources = {
-        'etc/p157-runtime-packages.json': [str(h / 'jeff-candidates/P157-v0.22.2/venv/bin/python'), '-B', '-c', "import sys,sqlite3,importlib.metadata as m,json;print(json.dumps({'python':sys.version,'sqlite':sqlite3.sqlite_version,'packages':sorted((d.metadata['Name'],d.version) for d in m.distributions())}))"],
+        'etc/p157-runtime-packages.json': [str(h / 'jeff-candidates/P157-v0.22.2/venv/bin/python'), '-B', '-c', RUNTIME_INVENTORY_CODE],
+        'etc/p161-runtime-packages.json': [str(h / 'jeff-candidates/P161-v1.0.3/runtime/.venv/bin/python'), '-B', '-c', RUNTIME_INVENTORY_CODE],
         'etc/pip-freeze-jeff-site.txt': ['python3.11', '-m', 'pip', 'freeze', '--path', str(h / 'jeff-v0.21.5' / 'site')],
         'etc/pip-freeze-user.txt': ['python3.11', '-m', 'pip', 'freeze', '--user'],
         'etc/pip-freeze-bridge.txt': [str(h / '.venv/bin/python'), '-m', 'pip', 'freeze'],
@@ -341,10 +368,9 @@ def verify_core_sources(archive):
 
 
 def prune(dest, keep):
-    archives = sorted(Path(dest).glob('jeff-backup-*.tar.gz'), key=lambda p: p.stat().st_mtime, reverse=True)
-    for old in archives[keep:]:
-        old.unlink()
-    return min(len(archives), keep)
+    """Report-only retention: no archive is ever unlinked, so every backup that exists survives.
+    `keep` is accepted for CLI compatibility and no longer changes what is on disk."""
+    return len(list(Path(dest).glob('jeff-backup-*.tar.gz')))
 
 
 def verification_receipt(archive, core, ok, method, now=time.time):
@@ -389,7 +415,13 @@ def run(home='/home/hermes', dest='/home/hermes/backups', keep=10, extra_files=(
     os.chmod(dest, 0o700)
     stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(now()))
     archive, partial = dest / f'jeff-backup-{stamp}.tar.gz', dest / f'.jeff-backup-{stamp}.tar.gz.tmp'
+    if archive.exists() or partial.exists():
+        log('ERROR: refusing to overwrite an existing backup: ' + archive.name)
+        return 1
     work = dest / f'.work-{stamp}'
+    if work.exists():
+        log('ERROR: backup work directory already exists: ' + work.name)
+        return 1
     work.mkdir(mode=0o700)
     try:
         try:
@@ -464,7 +496,8 @@ def verify_latest(dest, home='/home/hermes', log=print, max_age_hours=30, now=ti
     checked = 0
     import tempfile
     with tempfile.TemporaryDirectory() as tmp, tarfile.open(newest, 'r:gz') as tar:
-        members = [m for m in tar.getmembers() if m.isfile() and m.name.startswith('db/') and not m.name.endswith('MANIFEST.json')]
+        members = [m for m in tar.getmembers() if m.isfile() and m.name.startswith('db/')
+                   and not m.name.endswith(('MANIFEST.json', 'FAILURES.json'))]
         for member in members:
             # Do not trust archive paths, links or extraction filters of older Python versions.
             target = Path(tmp) / Path(member.name).name
@@ -481,6 +514,18 @@ def verify_latest(dest, home='/home/hermes', log=print, max_age_hours=30, now=ti
             checked += 1
             if verdict != 'ok':
                 problems.append(f'{member.name}: {verdict}')
+        try:
+            failures = json.load(tar.extractfile('db/FAILURES.json'))
+        except KeyError:
+            failures = []
+        except (OSError, ValueError, TypeError):
+            failures = None
+        if failures is None:
+            problems.append('invalid snapshot failure record')
+        elif not isinstance(failures, list) or any(not isinstance(item, str) for item in failures):
+            problems.append('invalid snapshot failure record')
+        elif failures:
+            problems.extend(f'snapshot failed: {item}' for item in failures)
     log(f'{newest.name}: {checked} databases restored and checked, {age_h:.0f} hours old')
     for problem in problems:
         log('PROBLEM: ' + problem)
@@ -565,7 +610,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--home', default='/home/hermes')
     ap.add_argument('--dest', default='/home/hermes/backups')
-    ap.add_argument('--keep', type=int, default=10)
+    ap.add_argument('--keep', type=int, default=10,
+                    help='reporting floor only; archives are never deleted (retention is report-only)')
     ap.add_argument('--verify-latest', action='store_true', help='restore drill on the newest archive; changes nothing')
     ap.add_argument('--extra', action='append', default=[])
     ap.add_argument('--restore', metavar='STAGING_DIR', help='put databases and /etc files from an unpacked archive back where they came from (rehearsal unless --apply)')
