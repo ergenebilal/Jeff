@@ -55,6 +55,15 @@ CONCRETE_RE = re.compile(
     re.IGNORECASE,
 )
 
+EXCEL_COMPARISON_DELIVERABLE = "Excel fiyat karşılaştırma tablosu/raporu"
+EXCEL_COMPARISON_CATEGORY = "excel fiyat karşılaştırma"
+
+EXCEL_TEXT_RE = re.compile(
+    r"\b(?:excel|xlsx|csv|spreadsheet|google\s+sheets?|gsheets?|sheets?|"
+    r"elektronik\s+tablo\w*|hesap\s+tablosu)\b",
+    re.IGNORECASE,
+)
+
 REJECT_LABELS = {
     "kapali": "kapalı",
     "satici_tanitim": "satıcı/tanıtım",
@@ -74,6 +83,11 @@ UNVERIFIED_LABELS = {
 def assess_fit(signal: Signal) -> tuple[str, list[str]]:
     blob = fold(f"{signal.title} {signal.need} {signal.text}")
     categories = [name for name, pattern in FOCUS_PATTERNS if pattern.search(blob)]
+    if (
+        signal.deliverable == EXCEL_COMPARISON_DELIVERABLE
+        and EXCEL_COMPARISON_CATEGORY not in categories
+    ):
+        categories.append(EXCEL_COMPARISON_CATEGORY)
     if len(categories) >= 2:
         level = "güçlü"
     elif len(categories) == 1:
@@ -85,6 +99,8 @@ def assess_fit(signal: Signal) -> tuple[str, list[str]]:
 
 def is_concrete(signal: Signal) -> bool:
     blob = fold(f"{signal.need} {signal.title} {signal.text}")
+    if signal.deliverable == EXCEL_COMPARISON_DELIVERABLE and EXCEL_TEXT_RE.search(blob):
+        return True
     return len(blob) >= 24 and bool(CONCRETE_RE.search(blob))
 
 

@@ -38,7 +38,6 @@ PROJECT_BASE = "https://www.freelancer.com/projects/"
 MAX_PROJECTS = 20
 MAX_QUALIFIED = 5
 MAX_DESCRIPTION = 1200
-EXCEL_LABEL = "Excel fiyat karşılaştırma raporu"
 SCOPE_SCHEMA = "cybergene.freelancer-scope-drafts/1"
 
 Fetcher = Callable[[str, dict], tuple[int, dict, bytes]]
@@ -56,8 +55,28 @@ EXCEL_RE = re.compile(
     r"vlookup|macro|vba)\b",
     re.IGNORECASE,
 )
-COMPARE_RE = re.compile(
-    r"\b(?:price|prices|pricing|cost|costs|quote|quotation|compare|comparison)\b",
+# A real price-comparison request states the comparison explicitly.  A lone
+# "price" mention (a budget, a bid cap, a rate) is not a comparison, so the
+# comparison word and the price word must sit together with only fillers
+# between them.  This rejects "don't bid if your price is higher than 1000",
+# a plain spreadsheet bug tracker, and "compare logos ... price negotiable".
+_COMPARISON_WORD = (
+    r"(?:compare|compares|compared|comparing|comparison|comparisons|"
+    r"contrast|benchmark|versus|vs)"
+)
+_PRICE_WORD = (
+    r"(?:(?:supplier|vendor)[\s_-]+(?:prices?|rates?|quotes?|quotations?|costs?|bids?)|"
+    r"price[\s_-]+lists?|prices?|pricing|costs?|quotes?|quotations?|rates?|bids?)"
+)
+_PROXIMITY_FILLER = (
+    r"(?:the|a|an|our|your|their|its|his|her|my|all|these|those|both|two|three|"
+    r"four|five|few|many|multiple|several|various|different|each|every|"
+    r"competitor|competitors|current|quoted|unit|existing|new|of|from|for|in|on|"
+    r"by|with|across|between|per|to|\d+)"
+)
+PRICE_COMPARISON_RE = re.compile(
+    rf"\b{_COMPARISON_WORD}\b(?:[\s_-]+{_PROXIMITY_FILLER}){{0,4}}[\s_-]+{_PRICE_WORD}\b"
+    rf"|\b{_PRICE_WORD}\b(?:[\s_-]+{_PROXIMITY_FILLER}){{0,4}}[\s_-]+{_COMPARISON_WORD}\b",
     re.IGNORECASE,
 )
 SPAM_RE = re.compile(
@@ -230,7 +249,7 @@ def parse_project(raw: object, now: datetime) -> dict | None:
         raw.get("preview_description") or raw.get("description") or "", MAX_DESCRIPTION
     )
     blob = buyer_signals.fold(f"{title} {description}")
-    if not EXCEL_RE.search(blob) or not COMPARE_RE.search(blob):
+    if not EXCEL_RE.search(blob) or not PRICE_COMPARISON_RE.search(blob):
         return None
     if SPAM_RE.search(blob) or REGULATED_RE.search(blob) or PRIVATE_RE.search(blob):
         return None
@@ -324,13 +343,9 @@ def _enrich(signal: buyer_signals.Signal, record: dict) -> None:
     signal.kind = "buyer"
     signal.budget = record["budget"]
     base = record["description"] or record["title"]
-    label = f"({EXCEL_LABEL})"
-    room = max(40, 300 - len(label) - 1)
-    base = radar.clean(base or signal.title, room)
-    if buyer_signals.fold(EXCEL_LABEL) in buyer_signals.fold(base):
-        signal.need = buyer_signals.redact_pii(base)
-    else:
-        signal.need = buyer_signals.redact_pii(f"{base} {label}"[:300])
+    signal.need = buyer_signals.redact_pii(
+        radar.clean(base or signal.title, 300)
+    )
     signal.evidence = buyer_signals.redact_pii(
         radar.clean(record["description"] or record["title"], 400)
     )
@@ -560,11 +575,22 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         result = run(args.db, args.out, now=now)
-        print(json.dumps(result, ensure_ascii=False))
     except Exception as exc:
         print(json.dumps({"error": error_code(exc)}, ensure_ascii=False))
         return 1
-    return 0 if result.get("source") == "ok" else 1
+
+    if result.get("source") != "ok":
+        print(json.dumps(result, ensure_ascii=False))
+        return 1
+    # An existing, identical file is a safe no-op; different content is a
+    # conflict the operator has to resolve rather than a silent success.
+    if result.get("conflict") or result.get("drafts") == "conflict":
+        print(
+            json.dumps({**result, "error": "output_conflict"}, ensure_ascii=False)
+        )
+        return 1
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
 
 
 if __name__ == "__main__":
