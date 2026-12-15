@@ -16,9 +16,23 @@ import aiosqlite
 DB_PATH = os.path.join(os.path.dirname(__file__), "bridge.db")
 
 AIDER_BIN = os.path.expanduser("~/.local/bin/aider")
-AIDER_MODEL = "openai/claude-3-5-sonnet-latest"
-AIDER_API_BASE = "http://127.0.0.1:8999/v1"
-AIDER_API_KEY = "antigravity"
+AIDER_MODEL = "openai/deepseek-v4.1-flash"
+AIDER_API_BASE = "https://opencode.ai/zen/go/v1"
+
+def _env_value(name):
+    if os.environ.get(name):
+        return os.environ[name]
+    for path in ("/home/hermes/.hermes/gateway.env", "/home/hermes/.hermes/.env"):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                for line in fh:
+                    if line.startswith(name + "="):
+                        return line.split("=", 1)[1].strip().strip('"').strip("'")
+        except OSError:
+            pass
+    return ""
+
+AIDER_API_KEY = _env_value("OPENCODE_GO_API_KEY")
 TASK_TIMEOUT = 300
 MAX_CONCURRENT = 2
 POLL_INTERVAL = 5

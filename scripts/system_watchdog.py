@@ -31,7 +31,6 @@ BACKUP_MAX_AGE_HOURS = 30
 DISK_MAX_PERCENT = 90
 LEGACY_NODE_ENV = 'WATCHDOG_LEGACY_NODE_CHECKS'
 CHAT_PROBE_ENV = 'JEFF_ENABLE_CHAT_PROBE'     # synthetic chat answer: model quota, opt-in only
-PROXY_PROBE_ENV = 'JEFF_ENABLE_PROXY_PROBE'   # local bridge reachability, opt-in only
 
 # Static labels for every check the watchdog can emit. Reports read this map
 # instead of building monitors just to learn their human names.
@@ -44,7 +43,6 @@ CHECK_LABELS = {
     'http:site': 'cybergene.co sitesi',
     'http:chat': 'Sohbet sagligi',
     'chat:answers': 'Sohbetin gercek cevabi',
-    'http:proxy': 'Yapay zeka koprusu',
     'http:bridge': 'Gorev panosu (ag)',
     'http:pablo': "Pablo (Bilal'in bilgisayari)",
     'source:pablo': 'Pablo kaynak uyumu',
@@ -295,7 +293,7 @@ def _legacy_node_checks():
 
 
 def default_checks(backup_dir='/home/hermes/backups', model_report='/home/hermes/logs/model_health.json',
-                   legacy_node=None, chat_probe=None, proxy_probe=None):
+                   legacy_node=None, chat_probe=None):
     def unit(u, label, impact, grace=0):
         return Check(f'unit:{u}', label, impact, unit_active(u), grace)
     checks = [
@@ -328,10 +326,6 @@ def default_checks(backup_dir='/home/hermes/backups', model_report='/home/hermes
         checks.append(Check('chat:answers', CHECK_LABELS['chat:answers'],
                             'Sitedeki sohbet acik gorunuyor ama cevap uretemiyor (yapay zeka yolu bozuk)',
                             chat_answers(), 1800))
-    if _opt_in(PROXY_PROBE_ENV, proxy_probe):
-        checks.append(Check('http:proxy', CHECK_LABELS['http:proxy'],
-                            'Proxy model rotasi kullanilamaz; diger rotalar ayri kontrol edilir',
-                            http_reachable('http://127.0.0.1:8999/v1/models'), 120))
     if _legacy_node_enabled(legacy_node):
         try:
             checks.extend(_legacy_node_checks())

@@ -11,7 +11,6 @@ Two modes:
             readiness; a failure after a success does not count as healthy.
 
 Routes are derived from Jeff's config (model.provider plus the top-level fallback_providers
-list), not from every key that happens to exist in the environment. Antigravity is only probed
 when it is the main route or a configured fallback.
 
     python scripts/model_health.py --config /home/hermes/.hermes/config.yaml \
@@ -55,16 +54,12 @@ FAILURE_STATUSES = ('failed', 'error', 'failure', 'timeout', 'cancelled', 'cance
 TERMINAL_STATUSES = SUCCESS_STATUSES + FAILURE_STATUSES
 
 PROVIDER_TO_ROUTE = {
-    'antigravity': 'proxy',
     'opencode-go': 'opencode-go',
     'gemini': 'gemini',
     'openrouter': 'openrouter',
 }
 
 ROUTE_SPECS = {
-    'proxy': {'url': 'http://127.0.0.1:8999/v1/chat/completions',
-              'key_env': 'ANTIGRAVITY_API_KEY', 'model': 'gemini-3.8-flash-high',
-              'model_env': 'MODEL_PROXY', 'session': False},
     'opencode-go': {'url': 'https://opencode.ai/zen/go/v1/chat/completions',
                     'key_env': 'OPENCODE_GO_API_KEY', 'model': 'deepseek-v4.1-flash',
                     'model_env': 'MODEL_OPENCODE', 'session': True},
@@ -77,7 +72,6 @@ ROUTE_SPECS = {
 }
 
 # The documented product default when no config exists yet. It deliberately excludes
-# Antigravity: that bridge is probed only when the config names it.
 DEFAULT_PRIMARY = 'opencode-go'
 DEFAULT_FALLBACKS = ['openrouter']
 
@@ -122,7 +116,7 @@ def routes(env, providers=None):
     callers pass the providers derived from the configuration, so unconfigured providers are
     never probed (and never billed).
     """
-    names = list(providers) if providers is not None else ['proxy', 'opencode-go']
+    names = list(providers) if providers is not None else ['opencode-go']
     seen, out = [], []
     for name in names:
         if name not in ROUTE_SPECS or name in seen:
@@ -228,10 +222,10 @@ def env_conflicts(files, wanted):
     return conflicts
 
 
-def run(env, opener=urllib.request.urlopen, now=time.time, conflicts=(), main='proxy', providers=None):
+def run(env, opener=urllib.request.urlopen, now=time.time, conflicts=(), main='opencode-go', providers=None):
     results = []
     for name, url, key, model in routes(env, providers):
-        if name != 'proxy' and not key:
+        if not key:
             results.append({'route': name, 'ok': False, 'ms': 0,
                             'detail': 'anahtar tanimli degil', 'configured': False})
             continue
@@ -265,7 +259,7 @@ def _probe_inventory(report):
         return None
     conflicts = report.get('env_conflicts', [])
     if not isinstance(conflicts, list) or any(name not in
-            ('ANTIGRAVITY_API_KEY', 'OPENCODE_GO_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY')
+            ('OPENCODE_GO_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY')
             for name in conflicts):
         return None
     return rows
@@ -494,7 +488,7 @@ def _match_route(value):
     for route in ROUTE_SPECS:
         if text == route or any(text.startswith(route + sep) for sep in ('/', ':', '@', '-')):
             return route
-    for alias, route in (('opencode', 'opencode-go'), ('antigravity', 'proxy'), ('google', 'gemini')):
+    for alias, route in (('opencode', 'opencode-go'), ('google', 'gemini')):
         if text == alias or any(text.startswith(alias + sep) for sep in ('/', ':')):
             return route
     return None
@@ -673,7 +667,7 @@ def main(argv=None):
         env = {}
         for values in files:
             env.update(values)     # later file wins, exactly as Hermes loads .env over the service environment
-        wanted = ['ANTIGRAVITY_API_KEY', 'OPENCODE_GO_API_KEY', 'OPENROUTER_API_KEY', 'GOOGLE_API_KEY']
+        wanted = ['OPENCODE_GO_API_KEY', 'OPENROUTER_API_KEY', 'GOOGLE_API_KEY']
         providers = [name for name in [primary] + fallbacks if name in ROUTE_SPECS]
         report = run(env, conflicts=env_conflicts(files, wanted), main=primary, providers=providers)
 

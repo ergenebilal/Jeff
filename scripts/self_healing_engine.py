@@ -209,19 +209,6 @@ class SelfHealingEngine:
         log("=== OTONOM BAĞIŞIKLIK TARAMASI BAŞLADI ===")
         results = {}
 
-        # 1. Antigravity Proxy (:8999)
-        ok, msg = self.check_service("Antigravity Proxy", port=8999)
-        if not ok:
-            def heal_antigravity():
-                subprocess.run(["pkill", "-f", "antigravity"])
-                time.sleep(1)
-                res, _ = self.check_service("Antigravity Proxy", port=8999)
-                return res, "Proxy kontrol edildi"
-            status, res_msg = self.diagnose_and_heal("antigravity_proxy", msg, heal_antigravity)
-            results["antigravity_proxy"] = status
-        else:
-            results["antigravity_proxy"] = True
-
         # 2. n8n Engine (:5678)
         ok, msg = self.check_service("n8n Engine", port=5678)
         if not ok:

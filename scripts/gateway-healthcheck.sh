@@ -117,18 +117,7 @@ if grep -q "HTTP\|api_call\|conversation\|tool_call" < <(journalctl -u hermes-ga
     exit 0
 fi
 
-# === 5. Gateway API ve Antigravity Proxy yanıt veriyor mu? ===
-PROXY_CODE=$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 3 --max-time 5 http://127.0.0.1:8999/v1/models 2>/dev/null | tail -c 3 || echo "000")
-if [ "$PROXY_CODE" != "200" ]; then
-    log "UYARI: Antigravity Proxy (8999) yanıt vermedi (HTTP $PROXY_CODE). 5sn beklenip tekrar denenecek..."
-    sleep 5
-    PROXY_CODE2=$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 3 --max-time 5 http://127.0.0.1:8999/v1/models 2>/dev/null | tail -c 3 || echo "000")
-    if [ "$PROXY_CODE2" != "200" ]; then
-        do_restart "HATA: Antigravity Proxy (:8999) yanıt vermiyor (HTTP $PROXY_CODE2)."
-        exit 0
-    fi
-fi
-
+# === 5. Gateway API yanıt veriyor mu? ===
 HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 10 --max-time 15 http://localhost:8644/ 2>/dev/null | tail -c 3 || echo "000")
 if [ "$HTTP_CODE" = "000" ] || [ -z "$HTTP_CODE" ]; then
     log "UYARI: Gateway API yanit vermedi (HTTP $HTTP_CODE). 30sn beklenip tekrar denenecek..."
